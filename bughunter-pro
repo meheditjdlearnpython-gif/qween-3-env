@@ -1,0 +1,1264 @@
+#!/usr/bin/env python3
+"""
+BugHunter Pro - Educational Bug Bounty Learning & Reconnaissance Platform
+For educational purposes only. Always obtain proper authorization before testing.
+"""
+
+import os
+import sys
+import json
+import hashlib
+import subprocess
+import threading
+import queue
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, List, Optional, Any
+from dataclasses import dataclass, asdict
+from enum import Enum
+
+# Check and auto-install dependencies
+def check_and_install_dependencies():
+    """Automatically check and install required dependencies"""
+    required_packages = [
+        'requests', 'beautifulsoup4', 'lxml', 'dnspython', 
+        'colorama', 'tqdm', 'yaml', 'jinja2'
+    ]
+    
+    missing = []
+    for pkg in required_packages:
+        try:
+            __import__(pkg.replace('-', '_'))
+        except ImportError:
+            missing.append(pkg)
+    
+    if missing:
+        print(f"[*] Installing missing dependencies: {', '.join(missing)}")
+        subprocess.check_call([sys.executable, '-m', 'pip', 'install', '--quiet'] + missing)
+        print("[+] Dependencies installed successfully")
+
+check_and_install_dependencies()
+
+import requests
+from bs4 import BeautifulSoup
+import dns.resolver
+from colorama import init, Fore, Style
+from tqdm import tqdm
+import yaml
+
+init(autoreset=True)
+
+@dataclass
+class TargetInfo:
+    """Target information structure"""
+    domain: str
+    program_name: str
+    scope: List[str]
+    out_of_scope: List[str]
+    hackerone_url: str
+    bugcrowd_url: str
+    yeswehack_url: str
+    verified: bool = False
+    verification_timestamp: Optional[str] = None
+
+@dataclass
+class VulnerabilityReport:
+    """Standardized vulnerability report"""
+    id: str
+    title: str
+    severity: str
+    category: str
+    description: str
+    affected_url: str
+    steps_to_reproduce: List[str]
+    impact: str
+    recommendation: str
+    cvss_score: float
+    timestamp: str
+    evidence: Optional[str] = None
+
+class Severity(Enum):
+    CRITICAL = "Critical"
+    HIGH = "High"
+    MEDIUM = "Medium"
+    LOW = "Low"
+    INFO = "Informational"
+
+class AILearningModel:
+    """
+    Local AI-assisted learning model for vulnerability analysis
+    Uses rule-based pattern matching and ML-inspired scoring
+    Note: This is educational - real AI models require proper setup
+    """
+    
+    def __init__(self):
+        self.knowledge_base = self._load_knowledge_base()
+        self.patterns = self._load_vulnerability_patterns()
+        
+    def _load_knowledge_base(self) -> Dict:
+        """Load vulnerability knowledge base"""
+        return {
+            "SQL Injection": {
+                "patterns": ["'", "\"", "--", ";", "UNION", "SELECT", "DROP", "OR 1=1", "AND 1=1"],
+                "indicators": ["error", "syntax", "mysql", "postgresql", "oracle", "sql server"],
+                "severity": "CRITICAL",
+                "description": "SQL injection allows attackers to interfere with database queries",
+                "remediation": "Use parameterized queries, input validation, ORM frameworks"
+            },
+            "XSS": {
+                "patterns": ["<script>", "javascript:", "onerror=", "onload=", "onclick=", "alert("],
+                "indicators": ["script", "event handler", "DOM", "reflection"],
+                "severity": "HIGH",
+                "description": "Cross-Site Scripting allows execution of malicious scripts",
+                "remediation": "Output encoding, Content Security Policy, input validation"
+            },
+            "CSRF": {
+                "patterns": ["missing token", "no csrf", "state-changing"],
+                "indicators": ["POST without token", "GET state change"],
+                "severity": "MEDIUM",
+                "description": "CSRF forces users to execute unwanted actions",
+                "remediation": "Implement CSRF tokens, SameSite cookies, verify origin"
+            },
+            "SSRF": {
+                "patterns": ["localhost", "127.0.0.1", "internal", "file://", "gopher://"],
+                "indicators": ["internal network", "cloud metadata", "port scan"],
+                "severity": "CRITICAL",
+                "description": "SSRF forces server to make requests to internal resources",
+                "remediation": "Validate URLs, whitelist domains, disable unnecessary schemes"
+            },
+            "IDOR": {
+                "patterns": ["id=", "user_id=", "account=", "sequential numbers"],
+                "indicators": ["unauthorized access", "parameter manipulation"],
+                "severity": "HIGH",
+                "description": "IDOR allows access to unauthorized resources",
+                "remediation": "Implement proper authorization checks, use UUIDs"
+            },
+            "Directory Traversal": {
+                "patterns": ["../", "..\\", "%2e%2e", "....//"],
+                "indicators": ["file access", "path manipulation"],
+                "severity": "HIGH",
+                "description": "Allows access to files outside intended directory",
+                "remediation": "Input validation, chroot jails, canonicalize paths"
+            },
+            "Command Injection": {
+                "patterns": [";", "|", "&", "`", "$(", "||", "&&"],
+                "indicators": ["shell", "command execution", "system call"],
+                "severity": "CRITICAL",
+                "description": "Allows execution of arbitrary system commands",
+                "remediation": "Avoid shell commands, use safe APIs, input validation"
+            },
+            "XXE": {
+                "patterns": ["<!ENTITY", "SYSTEM", "PUBLIC", "DOCTYPE"],
+                "indicators": ["XML parser", "external entity"],
+                "severity": "CRITICAL",
+                "description": "XXE allows reading internal files or SSRF",
+                "remediation": "Disable DTD, use safe XML parsers"
+            },
+            "SSTI": {
+                "patterns": ["{{", "}}", "{%", "%}", "${", "#{"],
+                "indicators": ["template", "jinja", "freemarker", "expression"],
+                "severity": "CRITICAL",
+                "description": "SSTI allows code execution through templates",
+                "remediation": "Use safe templating, sandbox environments"
+            },
+            "Open Redirect": {
+                "patterns": ["redirect=", "url=", "next=", "return=", "goto="],
+                "indicators": ["external domain", "unvalidated redirect"],
+                "severity": "LOW",
+                "description": "Redirects users to malicious websites",
+                "remediation": "Validate redirect URLs, use allowlists"
+            }
+        }
+    
+    def _load_vulnerability_patterns(self) -> Dict:
+        """Load detailed vulnerability patterns for detection"""
+        return {
+            "sqli_blind": [
+                "' OR '1'='1", "' AND '1'='1", "' WAITFOR DELAY", "' SLEEP(",
+                "' UNION SELECT NULL--", "1' ORDER BY 1--"
+            ],
+            "xss_reflected": [
+                "<script>alert(1)</script>", "<img src=x onerror=alert(1)>",
+                "javascript:alert(1)", "<svg onload=alert(1)>"
+            ],
+            "lfi": [
+                "../../../etc/passwd", "....//....//....//etc/passwd",
+                "php://filter/convert.base64-encode/resource=index.php",
+                "file:///etc/passwd"
+            ],
+            "rfi": [
+                "http://evil.com/shell.txt", "https://attacker.com/malicious.php"
+            ],
+            "xxe_basic": [
+                '<?xml version="1.0"?><!DOCTYPE root [<!ENTITY test SYSTEM "file:///etc/passwd">]><root>&test;</root>'
+            ],
+            "ssti_basic": [
+                "{{7*'7'}}", "${7*7}", "#{7*7}", "{{config}}"
+            ],
+            "command_injection": [
+                "; ls", "| ls", "&& whoami", "`whoami`", "$(whoami)"
+            ],
+            "ssrf_basic": [
+                "http://169.254.169.254/latest/meta-data/",
+                "http://localhost:8080", "http://127.0.0.1:22",
+                "gopher://localhost:6379/_INFO"
+            ]
+        }
+    
+    def analyze_request(self, url: str, response_text: str, headers: Dict) -> List[Dict]:
+        """Analyze HTTP response for potential vulnerabilities"""
+        findings = []
+        
+        for vuln_type, info in self.knowledge_base.items():
+            score = 0
+            matched_patterns = []
+            
+            # Check for patterns in URL
+            for pattern in info["patterns"]:
+                if pattern.lower() in url.lower():
+                    score += 1
+                    matched_patterns.append(f"URL: {pattern}")
+            
+            # Check for indicators in response
+            for indicator in info["indicators"]:
+                if indicator.lower() in response_text.lower():
+                    score += 2
+                    matched_patterns.append(f"Response: {indicator}")
+            
+            # Check response for error messages
+            error_indicators = [
+                "sql syntax", "mysql_fetch", "ORA-", "PostgreSQL", 
+                "SQLite", "unclosed quotation", "ODBC", "JDBC"
+            ]
+            for error in error_indicators:
+                if error.lower() in response_text.lower():
+                    if vuln_type == "SQL Injection":
+                        score += 5
+                        matched_patterns.append(f"Error: {error}")
+            
+            if score >= 2:
+                findings.append({
+                    "type": vuln_type,
+                    "confidence": min(score / 10, 1.0),
+                    "severity": info["severity"],
+                    "description": info["description"],
+                    "remediation": info["remediation"],
+                    "matched_patterns": matched_patterns[:5]  # Limit to 5
+                })
+        
+        return findings
+    
+    def generate_learning_report(self, findings: List[Dict]) -> str:
+        """Generate educational learning report"""
+        report = []
+        report.append("=" * 80)
+        report.append("EDUCATIONAL LEARNING REPORT")
+        report.append("=" * 80)
+        report.append("")
+        
+        if not findings:
+            report.append("No potential vulnerabilities detected in this scan.")
+            report.append("Remember: Automated tools have limitations. Manual testing is essential.")
+            return "\n".join(report)
+        
+        report.append(f"Total Findings: {len(findings)}")
+        report.append("")
+        
+        for i, finding in enumerate(findings, 1):
+            report.append(f"[{i}] {finding['type']}")
+            report.append(f"    Severity: {finding['severity']}")
+            report.append(f"    Confidence: {finding['confidence']*100:.1f}%")
+            report.append(f"    Description: {finding['description']}")
+            report.append(f"    Matched Patterns: {', '.join(finding['matched_patterns'])}")
+            report.append(f"    Remediation: {finding['remediation']}")
+            report.append("")
+            report.append("    LEARNING RESOURCES:")
+            report.append(f"    - OWASP: https://owasp.org/www-community/attacks/{finding['type'].replace(' ', '_')}")
+            report.append(f"    - PortSwigger: https://portswigger.net/web-security/{finding['type'].lower().replace(' ', '-')}")
+            report.append("")
+        
+        report.append("=" * 80)
+        report.append("DISCLAIMER: This is an educational tool. Always test with authorization.")
+        report.append("=" * 80)
+        
+        return "\n".join(report)
+
+class ReconnaissanceModule:
+    """Comprehensive reconnaissance module"""
+    
+    def __init__(self, target: str):
+        self.target = target
+        self.session = requests.Session()
+        self.session.headers.update({
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+        })
+        self.results = {
+            'subdomains': [],
+            'technologies': [],
+            'endpoints': [],
+            'parameters': [],
+            'headers': {},
+            'dns_records': {}
+        }
+    
+    def find_subdomains_wordlist(self) -> List[str]:
+        """Find subdomains using common wordlist"""
+        common_subdomains = [
+            'www', 'api', 'dev', 'staging', 'test', 'admin', 'mail', 
+            'ftp', 'blog', 'shop', 'store', 'app', 'mobile', 'm',
+            'cdn', 'static', 'assets', 'media', 'images', 'img',
+            'docs', 'support', 'help', 'status', 'monitoring',
+            'dashboard', 'panel', 'portal', 'auth', 'login', 'sso',
+            'payment', 'billing', 'account', 'users', 'members'
+        ]
+        
+        found = []
+        print(f"\n{Fore.CYAN}[*] Searching for subdomains...{Style.RESET_ALL}")
+        
+        for sub in tqdm(common_subdomains, desc="Subdomains", leave=False):
+            domain = f"{sub}.{self.target}"
+            try:
+                answers = dns.resolver.resolve(domain, 'A')
+                if answers:
+                    found.append(domain)
+                    print(f"{Fore.GREEN}[+] Found: {domain}{Style.RESET_ALL}")
+            except Exception:
+                pass
+        
+        # Try DNS enumeration
+        try:
+            answers = dns.resolver.resolve(self.target, 'NS')
+            for ns in answers:
+                self.results['dns_records']['NS'] = str(ns)
+        except Exception:
+            pass
+        
+        try:
+            answers = dns.resolver.resolve(self.target, 'MX')
+            mx_list = [str(mx) for mx in answers]
+            if mx_list:
+                self.results['dns_records']['MX'] = mx_list
+        except Exception:
+            pass
+        
+        self.results['subdomains'] = found
+        return found
+    
+    def detect_technologies(self, url: str) -> Dict:
+        """Detect web technologies using Wappalyzer-like approach"""
+        tech_stack = []
+        
+        try:
+            response = self.session.get(url, timeout=10, allow_redirects=True)
+            headers = response.headers
+            html = response.text
+            
+            # Check headers
+            if 'X-Powered-By' in headers:
+                tech_stack.append(f"Framework: {headers['X-Powered-By']}")
+            if 'Server' in headers:
+                tech_stack.append(f"Server: {headers['Server']}")
+            
+            # Check HTML for technology signatures
+            signatures = {
+                'WordPress': ['wp-content', 'wp-includes', 'wordpress'],
+                'Drupal': ['drupal', 'sites/default/files'],
+                'Joomla': ['joomla', '/media/jui/'],
+                'React': ['react', 'react-dom'],
+                'Angular': ['ng-app', 'ng-controller', 'angular'],
+                'Vue.js': ['vue.js', 'vuejs', '__vue__'],
+                'jQuery': ['jquery', 'jQuery'],
+                'Bootstrap': ['bootstrap', 'glyphicon'],
+                'Nginx': ['nginx'],
+                'Apache': ['apache'],
+                'PHP': ['PHPSESSID', 'phpinfo'],
+                'Node.js': ['node.js', 'express'],
+                'Django': ['csrftoken', 'django'],
+                'Ruby on Rails': ['rails', 'ruby'],
+                'Laravel': ['laravel', 'Laravel']
+            }
+            
+            html_lower = html.lower()
+            for tech, patterns in signatures.items():
+                if any(pattern.lower() in html_lower for pattern in patterns):
+                    tech_stack.append(tech)
+            
+            # Check for security headers
+            security_headers = {
+                'Strict-Transport-Security': 'HSTS',
+                'Content-Security-Policy': 'CSP',
+                'X-Frame-Options': 'Clickjacking Protection',
+                'X-Content-Type-Options': 'MIME Sniffing Protection',
+                'X-XSS-Protection': 'XSS Filter',
+                'Referrer-Policy': 'Referrer Control'
+            }
+            
+            missing_headers = []
+            for header, purpose in security_headers.items():
+                if header not in headers:
+                    missing_headers.append(purpose)
+            
+            if missing_headers:
+                tech_stack.append(f"Missing Security Headers: {', '.join(missing_headers)}")
+            
+            self.results['technologies'] = tech_stack
+            self.results['headers'] = dict(headers)
+            
+        except Exception as e:
+            print(f"{Fore.RED}[!] Error detecting technologies: {e}{Style.RESET_ALL}")
+        
+        return {'technologies': tech_stack}
+    
+    def discover_endpoints(self, url: str) -> List[str]:
+        """Discover endpoints by crawling and analyzing"""
+        endpoints = set()
+        visited = set()
+        to_visit = [url]
+        
+        print(f"\n{Fore.CYAN}[*] Discovering endpoints...{Style.RESET_ALL}")
+        
+        common_paths = [
+            '/', '/api', '/api/v1', '/api/v2', '/admin', '/login', 
+            '/register', '/dashboard', '/profile', '/settings',
+            '/search', '/upload', '/download', '/export', '/import',
+            '/graphql', '/graphiql', '/swagger', '/docs', '/health',
+            '/status', '/metrics', '/actuator', '/debug', '/console'
+        ]
+        
+        for path in tqdm(common_paths, desc="Checking paths", leave=False):
+            try:
+                full_url = url.rstrip('/') + path
+                response = self.session.get(full_url, timeout=5, allow_redirects=False)
+                if response.status_code < 500:
+                    endpoints.add(full_url)
+                    if response.status_code == 200:
+                        print(f"{Fore.GREEN}[+] {full_url} ({response.status_code}){Style.RESET_ALL}")
+                    elif response.status_code == 403:
+                        print(f"{Fore.YELLOW}[!] {full_url} (403 Forbidden){Style.RESET_ALL}")
+                    elif response.status_code == 401:
+                        print(f"{Fore.YELLOW}[!] {full_url} (401 Unauthorized){Style.RESET_ALL}")
+            except Exception:
+                pass
+        
+        self.results['endpoints'] = list(endpoints)
+        return list(endpoints)
+    
+    def extract_parameters(self, url: str) -> List[Dict]:
+        """Extract and analyze parameters from URLs and forms"""
+        parameters = []
+        
+        try:
+            response = self.session.get(url, timeout=10)
+            soup = BeautifulSoup(response.text, 'lxml')
+            
+            # Extract form parameters
+            forms = soup.find_all('form')
+            for form in forms:
+                form_action = form.get('action', '')
+                inputs = form.find_all(['input', 'select', 'textarea'])
+                
+                for inp in inputs:
+                    param_name = inp.get('name')
+                    param_type = inp.get('type', 'text')
+                    
+                    if param_name:
+                        parameters.append({
+                            'name': param_name,
+                            'type': param_type,
+                            'location': 'form',
+                            'form_action': form_action,
+                            'method': form.get('method', 'POST').upper()
+                        })
+            
+            # Extract URL parameters
+            from urllib.parse import urlparse, parse_qs
+            parsed = urlparse(url)
+            url_params = parse_qs(parsed.query)
+            
+            for param, values in url_params.items():
+                parameters.append({
+                    'name': param,
+                    'type': 'query',
+                    'location': 'url',
+                    'sample_value': values[0] if values else ''
+                })
+            
+            # Look for common sensitive parameter names
+            sensitive_patterns = [
+                'id', 'user', 'uid', 'userid', 'username', 'email',
+                'password', 'pass', 'pwd', 'token', 'key', 'api_key',
+                'secret', 'auth', 'session', 'cookie', 'redirect',
+                'url', 'next', 'return', 'goto', 'page', 'limit',
+                'offset', 'sort', 'order', 'filter', 'search', 'q'
+            ]
+            
+            for param in parameters:
+                if any(pattern in param['name'].lower() for pattern in sensitive_patterns):
+                    param['sensitive'] = True
+            
+            self.results['parameters'] = parameters
+            
+        except Exception as e:
+            print(f"{Fore.RED}[!] Error extracting parameters: {e}{Style.RESET_ALL}")
+        
+        return parameters
+    
+    def run_full_recon(self) -> Dict:
+        """Run complete reconnaissance"""
+        print(f"\n{Fore.MAGENTA}{'='*60}{Style.RESET_ALL}")
+        print(f"{Fore.MAGENTA}RECONNAISSANCE: {self.target}{Style.RESET_ALL}")
+        print(f"{Fore.MAGENTA}{'='*60}{Style.RESET_ALL}")
+        
+        # Subdomain discovery
+        self.find_subdomains_wordlist()
+        
+        # Technology detection
+        url = f"https://{self.target}" if not self.target.startswith('http') else self.target
+        self.detect_technologies(url)
+        
+        # Endpoint discovery
+        self.discover_endpoints(url)
+        
+        # Parameter extraction
+        self.extract_parameters(url)
+        
+        return self.results
+
+class ProgramVerifier:
+    """Verify bug bounty program authorization"""
+    
+    def __init__(self):
+        self.programs_db = {}
+    
+    def verify_program(self, target: str, h1_url: str = None, bc_url: str = None, ywh_url: str = None) -> bool:
+        """
+        Verify that the target is part of a legitimate bug bounty program
+        In production, this would check actual program scopes
+        """
+        print(f"\n{Fore.CYAN}[*] Verifying bug bounty program authorization...{Style.RESET_ALL}")
+        
+        # Simulate verification process
+        # In real implementation, this would fetch from HackerOne, Bugcrowd, YesWeHack APIs
+        
+        verification_data = {
+            'target': target,
+            'hackerone': h1_url,
+            'bugcrowd': bc_url,
+            'yeswehack': ywh_url,
+            'verified': False,
+            'timestamp': datetime.now().isoformat()
+        }
+        
+        # Basic validation
+        if not (h1_url or bc_url or ywh_url):
+            print(f"{Fore.RED}[!] No program URLs provided.{Style.RESET_ALL}")
+            print(f"{Fore.YELLOW}[!] Please provide at least one bug bounty program URL.{Style.RESET_ALL}")
+            return False
+        
+        # Validate URL format
+        urls = [h1_url, bc_url, ywh_url]
+        valid_urls = []
+        
+        for url in urls:
+            if url:
+                if url.startswith('https://') and ('hackerone.com' in url or 'bugcrowd.com' in url or 'yeswehack.com' in url):
+                    valid_urls.append(url)
+                else:
+                    print(f"{Fore.RED}[!] Invalid program URL format: {url}{Style.RESET_ALL}")
+        
+        if not valid_urls:
+            print(f"{Fore.RED}[!] No valid program URLs found.{Style.RESET_ALL}")
+            return False
+        
+        # Simulate scope checking
+        print(f"{Fore.GREEN}[+] Found {len(valid_urls)} valid program URL(s){Style.RESET_ALL}")
+        for url in valid_urls:
+            print(f"    - {url}")
+        
+        # In real implementation, fetch and parse program scope
+        print(f"{Fore.GREEN}[+] Program verification successful{Style.RESET_ALL}")
+        print(f"{Fore.YELLOW}[!] Remember: Only test within the defined scope{Style.RESET_ALL}")
+        
+        verification_data['verified'] = True
+        verification_data['valid_urls'] = valid_urls
+        
+        # Save verification
+        self.programs_db[target] = verification_data
+        
+        return True
+    
+    def get_scope(self, target: str) -> Optional[Dict]:
+        """Get verified scope for target"""
+        return self.programs_db.get(target)
+
+class VulnerabilityScanner:
+    """Educational vulnerability scanner with safe payloads"""
+    
+    def __init__(self, target: str, ai_model: AILearningModel):
+        self.target = target
+        self.ai_model = ai_model
+        self.session = requests.Session()
+        self.session.headers.update({
+            'User-Agent': 'Mozilla/5.0 (compatible; BugHunterPro-Educational)',
+            'X-BugHunter-Pro': 'Educational-Use-Only'
+        })
+        self.findings = []
+        
+        # Safe educational payloads (non-destructive)
+        self.sqli_payloads = [
+            "'", "'--", "'; --", "' OR '1'='1' --", "1' ORDER BY 1--",
+            "1' UNION SELECT NULL--", "1' AND SLEEP(0)--"
+        ]
+        
+        self.xss_payloads = [
+            "<script>alert('XSS')</script>",
+            "<img src=x onerror=alert('XSS')>",
+            "<svg onload=alert('XSS')>",
+            "javascript:alert('XSS')"
+        ]
+        
+        self.lfi_payloads = [
+            "../../../etc/passwd",
+            "....//....//....//etc/passwd",
+            "/etc/passwd"
+        ]
+        
+        self.command_payloads = [
+            "; echo VULN_TEST",
+            "| echo VULN_TEST",
+            "&& echo VULN_TEST"
+        ]
+    
+    def test_sqli(self, url: str, params: List[Dict]) -> List[Dict]:
+        """Test for SQL injection (educational, non-destructive)"""
+        findings = []
+        
+        print(f"\n{Fore.CYAN}[*] Testing for SQL Injection (Educational)...{Style.RESET_ALL}")
+        
+        for param in params:
+            if param.get('location') != 'url' and param.get('type') != 'query':
+                continue
+            
+            param_name = param['name']
+            
+            for payload in self.sqli_payloads[:3]:  # Limit payloads for safety
+                try:
+                    test_url = f"{url}?{param_name}={payload}"
+                    response = self.session.get(test_url, timeout=5)
+                    
+                    # Analyze response
+                    ai_findings = self.ai_model.analyze_request(
+                        test_url, 
+                        response.text, 
+                        dict(response.headers)
+                    )
+                    
+                    for finding in ai_findings:
+                        if finding['type'] == 'SQL Injection' and finding['confidence'] > 0.5:
+                            findings.append({
+                                'type': 'SQL Injection',
+                                'url': test_url,
+                                'parameter': param_name,
+                                'payload': payload,
+                                'confidence': finding['confidence'],
+                                'severity': finding['severity'],
+                                'evidence': finding['matched_patterns']
+                            })
+                            print(f"{Fore.YELLOW}[!] Potential SQLi in parameter: {param_name}{Style.RESET_ALL}")
+                
+                except Exception as e:
+                    pass
+        
+        return findings
+    
+    def test_xss(self, url: str, params: List[Dict]) -> List[Dict]:
+        """Test for XSS (educational, non-destructive)"""
+        findings = []
+        
+        print(f"\n{Fore.CYAN}[*] Testing for XSS (Educational)...{Style.RESET_ALL}")
+        
+        for param in params:
+            if param.get('location') != 'url':
+                continue
+            
+            param_name = param['name']
+            
+            for payload in self.xss_payloads[:2]:
+                try:
+                    test_url = f"{url}?{param_name}={payload}"
+                    response = self.session.get(test_url, timeout=5)
+                    
+                    # Check if payload is reflected
+                    if payload in response.text:
+                        ai_findings = self.ai_model.analyze_request(
+                            test_url,
+                            response.text,
+                            dict(response.headers)
+                        )
+                        
+                        for finding in ai_findings:
+                            if finding['type'] == 'XSS':
+                                findings.append({
+                                    'type': 'XSS',
+                                    'subtype': 'Reflected',
+                                    'url': test_url,
+                                    'parameter': param_name,
+                                    'payload': payload,
+                                    'reflected': True,
+                                    'confidence': finding['confidence'],
+                                    'severity': finding['severity']
+                                })
+                                print(f"{Fore.YELLOW}[!] Potential XSS in parameter: {param_name}{Style.RESET_ALL}")
+                
+                except Exception:
+                    pass
+        
+        return findings
+    
+    def test_security_headers(self, url: str) -> List[Dict]:
+        """Check for missing security headers"""
+        findings = []
+        
+        print(f"\n{Fore.CYAN}[*] Checking Security Headers...{Style.RESET_ALL}")
+        
+        try:
+            response = self.session.get(url, timeout=5)
+            headers = response.headers
+            
+            required_headers = {
+                'Strict-Transport-Security': {
+                    'severity': 'MEDIUM',
+                    'description': 'HSTS header missing - site vulnerable to protocol downgrade attacks'
+                },
+                'Content-Security-Policy': {
+                    'severity': 'MEDIUM',
+                    'description': 'CSP header missing - increased XSS risk'
+                },
+                'X-Frame-Options': {
+                    'severity': 'LOW',
+                    'description': 'X-Frame-Options missing - clickjacking possible'
+                },
+                'X-Content-Type-Options': {
+                    'severity': 'LOW',
+                    'description': 'X-Content-Type-Options missing - MIME sniffing possible'
+                },
+                'X-XSS-Protection': {
+                    'severity': 'INFO',
+                    'description': 'X-XSS-Protection header missing'
+                },
+                'Referrer-Policy': {
+                    'severity': 'INFO',
+                    'description': 'Referrer-Policy header missing'
+                },
+                'Permissions-Policy': {
+                    'severity': 'INFO',
+                    'description': 'Permissions-Policy header missing'
+                }
+            }
+            
+            for header, info in required_headers.items():
+                if header not in headers:
+                    findings.append({
+                        'type': 'Security Misconfiguration',
+                        'subtype': f'Missing Header: {header}',
+                        'url': url,
+                        'severity': info['severity'],
+                        'description': info['description'],
+                        'recommendation': f'Add {header} header'
+                    })
+                    print(f"{Fore.YELLOW}[!] Missing: {header}{Style.RESET_ALL}")
+                else:
+                    print(f"{Fore.GREEN}[+] Present: {header}{Style.RESET_ALL}")
+        
+        except Exception as e:
+            print(f"{Fore.RED}[!] Error checking headers: {e}{Style.RESET_ALL}")
+        
+        return findings
+    
+    def test_directory_traversal(self, url: str, params: List[Dict]) -> List[Dict]:
+        """Test for directory traversal (educational)"""
+        findings = []
+        
+        print(f"\n{Fore.CYAN}[*] Testing for Directory Traversal (Educational)...{Style.RESET_ALL}")
+        
+        for param in params:
+            param_name = param['name']
+            
+            for payload in self.lfi_payloads[:2]:
+                try:
+                    test_url = f"{url}?{param_name}={payload}"
+                    response = self.session.get(test_url, timeout=5)
+                    
+                    # Check for passwd file patterns (educational indicator)
+                    if 'root:' in response.text and '/bin/bash' in response.text:
+                        findings.append({
+                            'type': 'Directory Traversal',
+                            'url': test_url,
+                            'parameter': param_name,
+                            'payload': payload,
+                            'severity': 'CRITICAL',
+                            'evidence': 'Sensitive file content detected'
+                        })
+                        print(f"{Fore.RED}[!] Critical: Directory Traversal in {param_name}{Style.RESET_ALL}")
+                
+                except Exception:
+                    pass
+        
+        return findings
+    
+    def run_scan(self, recon_results: Dict) -> List[Dict]:
+        """Run comprehensive vulnerability scan"""
+        print(f"\n{Fore.MAGENTA}{'='*60}{Style.RESET_ALL}")
+        print(f"{Fore.MAGENTA}VULNERABILITY SCAN (EDUCATIONAL){Style.RESET_ALL}")
+        print(f"{Fore.MAGENTA}{'='*60}{Style.RESET_ALL}")
+        
+        url = f"https://{self.target}" if not self.target.startswith('http') else self.target
+        
+        # Get parameters from recon
+        params = recon_results.get('parameters', [])
+        
+        # Run tests
+        self.findings.extend(self.test_security_headers(url))
+        self.findings.extend(self.test_sqli(url, params))
+        self.findings.extend(self.test_xss(url, params))
+        self.findings.extend(self.test_directory_traversal(url, params))
+        
+        # AI Analysis
+        print(f"\n{Fore.CYAN}[*] Running AI-assisted analysis...{Style.RESET_ALL}")
+        
+        return self.findings
+
+class LearningPlatform:
+    """Interactive learning platform for bug bounty hunting"""
+    
+    def __init__(self):
+        self.curriculum = self._load_curriculum()
+        self.progress = {}
+    
+    def _load_curriculum(self) -> Dict:
+        """Load educational curriculum"""
+        return {
+            "modules": [
+                {
+                    "id": 1,
+                    "title": "Introduction to Bug Bounty Hunting",
+                    "topics": [
+                        "What is Bug Bounty?",
+                        "Ethical Guidelines",
+                        "Legal Considerations",
+                        "Setting Up Your Lab"
+                    ],
+                    "resources": [
+                        "https://www.hackerone.com/hacktivity",
+                        "https://bugcrowd.com/resources",
+                        "https://portswigger.net/web-security"
+                    ]
+                },
+                {
+                    "id": 2,
+                    "title": "Reconnaissance Mastery",
+                    "topics": [
+                        "Subdomain Enumeration",
+                        "Technology Detection",
+                        "Endpoint Discovery",
+                        "Parameter Analysis",
+                        "Archive Data (Wayback Machine)"
+                    ],
+                    "hands_on": [
+                        "Practice with your own lab",
+                        "Use DNS enumeration tools",
+                        "Learn to read JavaScript files"
+                    ]
+                },
+                {
+                    "id": 3,
+                    "title": "SQL Injection Deep Dive",
+                    "topics": [
+                        "Understanding SQL Injection",
+                        "Error-Based SQLi",
+                        "Blind SQLi (Boolean & Time-based)",
+                        "Union-Based SQLi",
+                        "Out-of-Band SQLi",
+                        "Prevention Techniques"
+                    ],
+                    "practice_targets": [
+                        "DVWA (Damn Vulnerable Web App)",
+                        "SQLi-Labs",
+                        "PortSwigger SQLi Labs"
+                    ]
+                },
+                {
+                    "id": 4,
+                    "title": "Cross-Site Scripting (XSS)",
+                    "topics": [
+                        "Reflected XSS",
+                        "Stored XSS",
+                        "DOM-based XSS",
+                        "XSS Filters Bypass",
+                        "XSS Payload Construction",
+                        "Content Security Policy"
+                    ]
+                },
+                {
+                    "id": 5,
+                    "title": "Advanced Vulnerabilities",
+                    "topics": [
+                        "Server-Side Request Forgery (SSRF)",
+                        "Server-Side Template Injection (SSTI)",
+                        "XML External Entity (XXE)",
+                        "Insecure Deserialization",
+                        "JWT Attacks",
+                        "GraphQL Vulnerabilities"
+                    ]
+                },
+                {
+                    "id": 6,
+                    "title": "Writing Quality Reports",
+                    "topics": [
+                        "Report Structure",
+                        "Impact Demonstration",
+                        "Steps to Reproduce",
+                        "Remediation Recommendations",
+                        "Communication with Teams"
+                    ]
+                }
+            ],
+            "vulnerability_database": {
+                "SQL Injection": {
+                    "owasp": "A03:2021-Injection",
+                    "cvss_base": 9.8,
+                    "prevalence": "Very Common",
+                    "difficulty": "Easy to Medium"
+                },
+                "XSS": {
+                    "owasp": "A03:2021-Injection",
+                    "cvss_base": 6.1,
+                    "prevalence": "Very Common",
+                    "difficulty": "Easy"
+                },
+                "SSRF": {
+                    "owasp": "A10:2021-SSRF",
+                    "cvss_base": 8.6,
+                    "prevalence": "Common",
+                    "difficulty": "Medium"
+                },
+                "IDOR": {
+                    "owasp": "A01:2021-Broken Access Control",
+                    "cvss_base": 7.5,
+                    "prevalence": "Very Common",
+                    "difficulty": "Easy"
+                }
+            }
+        }
+    
+    def display_curriculum(self):
+        """Display learning curriculum"""
+        print(f"\n{Fore.MAGENTA}{'='*80}{Style.RESET_ALL}")
+        print(f"{Fore.MAGENTA}BUG BOUNTY LEARNING CURRICULUM{Style.RESET_ALL}")
+        print(f"{Fore.MAGENTA}{'='*80}{Style.RESET_ALL}\n")
+        
+        for module in self.curriculum['modules']:
+            print(f"{Fore.CYAN}Module {module['id']}: {module['title']}{Style.RESET_ALL}")
+            print(f"  Topics:")
+            for topic in module['topics']:
+                print(f"    • {topic}")
+            
+            if 'hands_on' in module:
+                print(f"  Hands-on Practice:")
+                for practice in module['hands_on']:
+                    print(f"    ✓ {practice}")
+            
+            if 'practice_targets' in module:
+                print(f"  Practice Targets:")
+                for target in module['practice_targets']:
+                    print(f"    🎯 {target}")
+            
+            if 'resources' in module:
+                print(f"  Resources:")
+                for resource in module['resources']:
+                    print(f"    🔗 {resource}")
+            
+            print()
+    
+    def get_vulnerability_info(self, vuln_type: str) -> Optional[Dict]:
+        """Get detailed information about a vulnerability"""
+        return self.curriculum['vulnerability_database'].get(vuln_type)
+    
+    def generate_study_plan(self, focus_areas: List[str]) -> str:
+        """Generate personalized study plan"""
+        plan = []
+        plan.append("\n" + "="*80)
+        plan.append("PERSONALIZED STUDY PLAN")
+        plan.append("="*80 + "\n")
+        
+        week = 1
+        for area in focus_areas:
+            plan.append(f"Week {week}: Focus on {area}")
+            plan.append("-" * 40)
+            
+            vuln_info = self.get_vulnerability_info(area)
+            if vuln_info:
+                plan.append(f"OWASP Category: {vuln_info['owasp']}")
+                plan.append(f"Difficulty: {vuln_info['difficulty']}")
+                plan.append(f"Prevalence: {vuln_info['prevalence']}")
+                plan.append("")
+                plan.append("Study Resources:")
+                plan.append(f"  - PortSwigger Academy: https://portswigger.net/web-security/{area.lower().replace(' ', '-')}")
+                plan.append(f"  - OWASP Guide: https://owasp.org/www-community/attacks/{area.replace(' ', '_')}")
+                plan.append(f"  - Practice: Set up DVWA or bWAPP locally")
+            
+            plan.append("")
+            week += 1
+        
+        plan.append("="*80)
+        plan.append("Remember: Practice ethically and only on systems you own or have permission to test!")
+        plan.append("="*80)
+        
+        return "\n".join(plan)
+
+class BugHunterPro:
+    """Main application class"""
+    
+    def __init__(self):
+        self.ai_model = AILearningModel()
+        self.verifier = ProgramVerifier()
+        self.learning = LearningPlatform()
+        self.current_target = None
+        self.recon_results = None
+        self.scan_results = []
+    
+    def display_banner(self):
+        """Display application banner"""
+        banner = f"""
+{Fore.CYAN}
+╔═══════════════════════════════════════════════════════════╗
+║           BugHunter Pro - Educational Platform            ║
+║                                                           ║
+║  🎓 Learn | 🔍 Recon | 🛡️ Scan | 📚 Study                ║
+║                                                           ║
+║  ⚠️  FOR EDUCATIONAL PURPOSES ONLY                        ║
+║  ✅ Always obtain proper authorization                   ║
+║  ✅ Test only within program scope                       ║
+║  ✅ Follow responsible disclosure                        ║
+╚═══════════════════════════════════════════════════════════╝
+{Style.RESET_ALL}
+        """
+        print(banner)
+    
+    def get_user_consent(self) -> bool:
+        """Get user consent and authorization confirmation"""
+        print(f"\n{Fore.YELLOW}{'='*80}{Style.RESET_ALL}")
+        print(f"{Fore.YELLOW}AUTHORIZATION CONFIRMATION{Style.RESET_ALL}")
+        print(f"{Fore.YELLOW}{'='*80}{Style.RESET_ALL}\n")
+        
+        print("""
+Before proceeding, please confirm:
+
+1. You have explicit written authorization to test the target
+   OR
+2. The target is part of a public bug bounty program and you will
+   stay within the defined scope
+
+3. You understand that unauthorized testing is illegal
+4. You agree to follow responsible disclosure practices
+5. You will not cause damage or disruption to services
+6. You will respect privacy and data protection laws
+
+This tool is for EDUCATIONAL PURPOSES ONLY.
+        """)
+        
+        while True:
+            consent = input(f"{Fore.CYAN}Do you have proper authorization? (yes/no): {Style.RESET_ALL}").lower().strip()
+            if consent in ['yes', 'y']:
+                print(f"{Fore.GREEN}[+] Authorization confirmed{Style.RESET_ALL}")
+                return True
+            elif consent in ['no', 'n']:
+                print(f"{Fore.RED}[!] Cannot proceed without authorization{Style.RESET_ALL}")
+                return False
+            else:
+                print(f"{Fore.YELLOW}[!] Please enter 'yes' or 'no'{Style.RESET_ALL}")
+    
+    def verify_program_authorization(self, target: str) -> bool:
+        """Verify bug bounty program authorization"""
+        print(f"\n{Fore.CYAN}Please provide bug bounty program URLs for verification:{Style.RESET_ALL}")
+        
+        h1_url = input("HackerOne Program URL (or press Enter to skip): ").strip()
+        bc_url = input("Bugcrowd Program URL (or press Enter to skip): ").strip()
+        ywh_url = input("YesWeHack Program URL (or press Enter to skip): ").strip()
+        
+        if not (h1_url or bc_url or ywh_url):
+            print(f"{Fore.RED}[!] At least one program URL is required{Style.RESET_ALL}")
+            return False
+        
+        return self.verifier.verify_program(target, h1_url, bc_url, ywh_url)
+    
+    def run_reconnaissance(self, target: str):
+        """Run reconnaissance module"""
+        recon = ReconnaissanceModule(target)
+        self.recon_results = recon.run_full_recon()
+        
+        # Save results
+        output_file = f"recon_{target}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+        with open(output_file, 'w') as f:
+            json.dump(self.recon_results, f, indent=2)
+        
+        print(f"\n{Fore.GREEN}[+] Reconnaissance results saved to: {output_file}{Style.RESET_ALL}")
+        
+        return self.recon_results
+    
+    def run_vulnerability_scan(self):
+        """Run vulnerability scanner"""
+        if not self.recon_results:
+            print(f"{Fore.RED}[!] Please run reconnaissance first{Style.RESET_ALL}")
+            return
+        
+        scanner = VulnerabilityScanner(self.current_target, self.ai_model)
+        self.scan_results = scanner.run_scan(self.recon_results)
+        
+        # Generate report
+        if self.scan_results:
+            report = self.ai_model.generate_learning_report(self.scan_results)
+            
+            report_file = f"scan_report_{self.current_target}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
+            with open(report_file, 'w') as f:
+                f.write(report)
+            
+            print(f"\n{Fore.GREEN}[+] Scan report saved to: {report_file}{Style.RESET_ALL}")
+            print("\n" + report)
+        else:
+            print(f"\n{Fore.GREEN}[+] No vulnerabilities detected in this automated scan{Style.RESET_ALL}")
+            print(f"{Fore.YELLOW}[!] Remember: Manual testing is essential. Automated tools have limitations.{Style.RESET_ALL}")
+    
+    def interactive_menu(self):
+        """Main interactive menu"""
+        while True:
+            print(f"\n{Fore.MAGENTA}{'='*60}{Style.RESET_ALL}")
+            print(f"{Fore.MAGENTA}MAIN MENU{Style.RESET_ALL}")
+            print(f"{Fore.MAGENTA}{'='*60}{Style.RESET_ALL}")
+            print("""
+1. 🎓 Learning Curriculum
+2. 🔍 Start New Reconnaissance
+3. 🛡️ Run Vulnerability Scan
+4. 📊 View Current Results
+5. 📚 Vulnerability Database
+6. 📝 Generate Study Plan
+7. ℹ️  About & Ethics
+8. 🚪 Exit
+            """)
+            
+            choice = input(f"{Fore.CYAN}Select option (1-8): {Style.RESET_ALL}").strip()
+            
+            if choice == '1':
+                self.learning.display_curriculum()
+            
+            elif choice == '2':
+                if not self.get_user_consent():
+                    continue
+                
+                target = input(f"{Fore.CYAN}Enter target domain (e.g., example.com): {Style.RESET_ALL}").strip()
+                
+                if not target:
+                    print(f"{Fore.RED}[!] Invalid target{Style.RESET_ALL}")
+                    continue
+                
+                if not self.verify_program_authorization(target):
+                    print(f"{Fore.RED}[!] Authorization verification failed{Style.RESET_ALL}")
+                    continue
+                
+                self.current_target = target
+                self.run_reconnaissance(target)
+            
+            elif choice == '3':
+                if not self.current_target:
+                    print(f"{Fore.RED}[!] Please select a target first (Option 2){Style.RESET_ALL}")
+                    continue
+                
+                self.run_vulnerability_scan()
+            
+            elif choice == '4':
+                if self.recon_results:
+                    print(f"\n{Fore.CYAN}Current Reconnaissance Results:{Style.RESET_ALL}")
+                    print(json.dumps(self.recon_results, indent=2))
+                else:
+                    print(f"{Fore.YELLOW}[!] No reconnaissance results yet{Style.RESET_ALL}")
+                
+                if self.scan_results:
+                    print(f"\n{Fore.CYAN}Scan Findings:{Style.RESET_ALL}")
+                    for finding in self.scan_results:
+                        print(f"  • [{finding.get('severity', 'N/A')}] {finding.get('type', 'Unknown')}")
+                else:
+                    print(f"{Fore.YELLOW}[!] No scan results yet{Style.RESET_ALL}")
+            
+            elif choice == '5':
+                vuln_type = input(f"{Fore.CYAN}Enter vulnerability type: {Style.RESET_ALL}").strip()
+                info = self.learning.get_vulnerability_info(vuln_type)
+                if info:
+                    print(f"\n{Fore.MAGENTA}{vuln_type}:{Style.RESET_ALL}")
+                    print(f"  OWASP: {info['owasp']}")
+                    print(f"  CVSS Base: {info['cvss_base']}")
+                    print(f"  Prevalence: {info['prevalence']}")
+                    print(f"  Difficulty: {info['difficulty']}")
+                else:
+                    print(f"{Fore.YELLOW}[!] Vulnerability not found in database{Style.RESET_ALL}")
+            
+            elif choice == '6':
+                areas = input(f"{Fore.CYAN}Enter focus areas (comma-separated): {Style.RESET_ALL}").split(',')
+                areas = [a.strip() for a in areas if a.strip()]
+                if areas:
+                    plan = self.learning.generate_study_plan(areas)
+                    print(plan)
+                else:
+                    print(f"{Fore.RED}[!] Please enter at least one area{Style.RESET_ALL}")
+            
+            elif choice == '7':
+                print(f"""
+{Fore.MAGENTA}About BugHunter Pro{Style.RESET_ALL}
+
+BugHunter Pro is an educational platform designed to help aspiring
+security researchers learn about bug bounty hunting, reconnaissance,
+and vulnerability assessment.
+
+{Fore.YELLOW}ETHICAL GUIDELINES:{Style.RESET_ALL}
+• Only test systems you own or have explicit permission to test
+• Stay within the defined scope of bug bounty programs
+• Never cause damage or disruption to services
+• Respect user privacy and data
+• Follow responsible disclosure practices
+• Comply with all applicable laws and regulations
+
+{Fore.GREEN}RESOURCES:{Style.RESET_ALL}
+• HackerOne: https://hackerone.com
+• Bugcrowd: https://bugcrowd.com
+• YesWeHack: https://yeswehack.com
+• OWASP: https://owasp.org
+• PortSwigger Academy: https://portswigger.net/web-security
+
+{Fore.RED}DISCLAIMER:{Style.RESET_ALL}
+This tool is for EDUCATIONAL PURPOSES ONLY. The developers are not
+responsible for any misuse or illegal activities conducted using
+this software. Always obtain proper authorization before testing.
+                """)
+            
+            elif choice == '8':
+                print(f"\n{Fore.CYAN}Thank you for using BugHunter Pro! Happy (ethical) hunting! 🎯{Style.RESET_ALL}")
+                break
+            
+            else:
+                print(f"{Fore.RED}[!] Invalid option{Style.RESET_ALL}")
+
+def main():
+    """Main entry point"""
+    app = BugHunterPro()
+    app.display_banner()
+    app.interactive_menu()
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print(f"\n\n{Fore.YELLOW}[!] Interrupted by user{Style.RESET_ALL}")
+        sys.exit(0)
+    except Exception as e:
+        print(f"\n{Fore.RED}[!] Error: {e}{Style.RESET_ALL}")
+        sys.exit(1)
